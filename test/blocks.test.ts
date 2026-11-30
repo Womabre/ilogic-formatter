@@ -161,3 +161,74 @@ describe("analyzeBlocks problems", () => {
         expect(dirty).toEqual([]);
     });
 });
+
+// Rules with unbalanced or oddly placed blocks, where indentation (which closes
+// the innermost block on any closer) and pairing (which closes back to the
+// matching opener) go separate ways. The values are what 1.12.1 does: they pin
+// that behaviour for refactoring, they do not say it is what one would design.
+describe("indentation and pairing on unbalanced rules", () => {
+    const pinned: [name: string, text: string, formatted: string, problems: string[], spans: string[]][] = [
+        ["a closer of another block: indentation closes the innermost block, pairing the matching one",
+            "If a Then\nFor i = 1 To 2\nEnd If\nx = 1\nNext\n",
+            "If a Then\n    For i = 1 To 2\n    End If\n    x = 1\nNext\n",
+            ["2: For is not closed before the End If on line 3","5: Next has no matching For"],
+            ["if 1-3"]],
+        ["End Sub with an If open, then a For closed by End If",
+            "Sub A()\nIf a Then\nEnd Sub\nFor i = 1 To 2\nEnd If\n",
+            "Sub A()\n    If a Then\n    End Sub\n\n    For i = 1 To 2\n    End If\n",
+            ["2: If is not closed before the End Sub on line 3","4: For is never closed","5: End If has no matching If"],
+            ["sub 1-3"]],
+        ["End If with a Sub lambda on top",
+            "If a Then\nl.ForEach(Sub(x)\ny(x)\nEnd If\nz()\nEnd Sub)\n",
+            "If a Then\n    l.ForEach(Sub(x)\n        y(x)\n    End If\n        z()\nEnd Sub)\n",
+            ["2: Sub lambda is not closed before the End If on line 4","6: End Sub has no matching Sub"],
+            ["if 1-4"]],
+        ["End Select with an If open inside the Select Case",
+            "Select Case x\nCase 1\nIf a Then\nb()\nEnd Select\nEnd If\n",
+            "Select Case x\n    Case 1\n        If a Then\n            b()\nEnd Select\nEnd If\n",
+            ["3: If is not closed before the End Select on line 5","6: End If has no matching If"],
+            ["select 1-5"]],
+        ["#If after a statement on the same line is a code block for indentation",
+            "Sub Main()\nx = 1 : #If DEBUG Then\ny = 2\n#Else\ny = 3\n#End If\nEnd Sub\n",
+            "Sub Main()\n    x = 1 : #If DEBUG Then\n        y = 2\n        #Else\n        y = 3\n        #End If\n    End Sub\n",
+            [],
+            ["sub 1-7","#if 2-6"]],
+        ["# If with a space",
+            "# If DEBUG Then\nIf a Then\n#Else\nx()\nEnd If\n",
+            "# If DEBUG Then\n    If a Then\n        #Else\n        x()\n    End If\n",
+            ["1: #If is never closed","5: End If has no matching If"],
+            []],
+        ["each #If branch starts from the blocks open at #If; the last branch's blocks close after #End If",
+            "#If A Then\nIf x Then\n#Else\nIf y Then\n#End If\nz()\nEnd If\n",
+            "#If A Then\n    If x Then\n#Else\n    If y Then\n#End If\n    z()\nEnd If\n",
+            [],
+            ["#if 1-5","if 4-7"]],
+        ["#If after the closing quote of a multi-line string",
+            "Sub Main()\ns = \"abc\ndef\" : #If DEBUG Then\ny = 2\n#End If\nEnd Sub\n",
+            "Sub Main()\n    s = \"abc\ndef\" : #If DEBUG Then\n        y = 2\n        #End If\n    End Sub\n",
+            [],
+            ["sub 1-6","#if 3-5"]],
+        ["Next closing two loops, and one too many",
+            "For i = 1 To 2\nFor j = 1 To 2\nx()\nNext j, i\nFor k = 1 To 2\nNext k, i\n",
+            "For i = 1 To 2\n    For j = 1 To 2\n        x()\nNext j, i\nFor k = 1 To 2\nNext k, i\n",
+            ["6: Next has no matching For"],
+            ["for 1-4","for 2-4","for 5-6"]],
+        ["End  Sub with two spaces still closes, but gets no blank line after it",
+            "Sub A()\nEnd  Sub\nSub B()\nEnd Sub\nx = 1\n",
+            "Sub A()\nEnd  Sub\nSub B()\nEnd Sub\n\nx = 1\n",
+            [],
+            ["sub 1-2","sub 3-4"]],
+        ["Else and Catch that skip an open block",
+            "If a Then\nFor i = 1 To 2\nElse\nTry\nWhile b\nCatch\nEnd Try\nEnd If\n",
+            "If a Then\n    For i = 1 To 2\n    Else\n        Try\n            While b\n            Catch\n            End Try\n        End If\n",
+            ["2: For is not closed before the Else on line 3","5: While is not closed before the Catch on line 6"],
+            ["if 1-8","try 4-7"]],
+    ];
+    for (const [name, text, formatted, problems, spans] of pinned) {
+        test(name, () => {
+            expect(format(text)).toBe(formatted);
+            expect(messages(text)).toEqual(problems);
+            expect(analyzeBlocks(text).spans.map((s) => `${s.keyword} ${s.start + 1}-${s.end + 1}`)).toEqual(spans);
+        });
+    }
+});

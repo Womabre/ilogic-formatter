@@ -135,7 +135,7 @@ function closingBlockCount(statement: string): number {
 }
 
 export function format(text: string, options: FormatOptions = {}): string {
-    const result = formatLines(text, { ...DEFAULT_OPTIONS, ...options }).flat();
+    const result = formatLines(text, { ...DEFAULT_OPTIONS, ...options }).out.flat();
     while (result.length > 0 && result[result.length - 1] === "") {
         result.pop();
     }
@@ -155,7 +155,7 @@ export function formatRange(text: string, startLine: number, endLine: number, op
     const last = lines.length - 1;
     const start = Math.max(0, Math.min(startLine, last));
     const end = Math.max(start, Math.min(endLine, last));
-    const result = formatLines(text, { ...DEFAULT_OPTIONS, ...options }).slice(start, end + 1).flat();
+    const result = formatLines(text, { ...DEFAULT_OPTIONS, ...options }).out.slice(start, end + 1).flat();
     if (end === last) {
         while (result.length > 0 && result[result.length - 1] === "") {
             result.pop();
@@ -262,9 +262,25 @@ const ANALYSIS_CACHE_SIZE = 4;
 const analysisCache: { text: string; analysis: BlockAnalysis }[] = [];
 
 function runBlockAnalysis(text: string): BlockAnalysis {
-    const code = new BlockChecker();
-    const directives = new BlockChecker();
-    formatLines(text, { ...DEFAULT_OPTIONS, normalizeUnicode: false }, { code, directives, branchStarts: [] });
+    return pairBlocks(formatLines(text, { ...DEFAULT_OPTIONS, normalizeUnicode: false }).statements);
+}
+
+/**
+ * Pairs the blocks of a rule from its statements, in the order they stand in
+ * the text. Code blocks and directives (#If) are paired apart; each #If
+ * branch starts from the code blocks open at its #If.
+ */
+function pairBlocks(statements: readonly PlacedStatement[]): BlockAnalysis {
+    const checkers: Checkers = { code: new BlockChecker(), directives: new BlockChecker(), branchStarts: [] };
+    for (const { statement, line } of statements) {
+        // What it closes or starts a section of first, then the block it opens
+        checkStatement(checkers, statement, line);
+        if (statement.does === "opener" || statement.does === "lambda" || statement.does === "select") {
+            if (statement.opens === "#if") checkers.branchStarts.push(checkers.code.snapshot());
+            (statement.directive ? checkers.directives : checkers.code).open(statement.opens, line);
+        }
+    }
+    const { code, directives } = checkers;
     const problems = [...code.finish(), ...directives.finish()].sort((a, b) => a.line - b.line);
     const spans = [...code.spans, ...directives.spans].sort((a, b) => a.start - b.start);
     return { problems, spans };
@@ -378,6 +394,12 @@ function statementName(statement: string): string {
     return directive + shown.map((w) => VB_KEYWORDS[w] ?? w).join(" ");
 }
 
+/** A statement and the 0-based line it stands on. */
+interface PlacedStatement {
+    readonly statement: Statement;
+    readonly line: number;
+}
+
 interface Checkers {
     code: BlockChecker;
     directives: BlockChecker;
@@ -393,8 +415,10 @@ interface Checkers {
  * normalized line, and a normalized lookalike can open or close a string, so
  * its view of where strings run can differ from the text as written.
  */
-function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Checkers): string[][] {
+function formatLines(text: string, opts: Required<FormatOptions>): { out: string[][]; statements: PlacedStatement[] } {
     const scanned = scanLines(text);
+    // Every statement in the order it stands in the text: what block analysis pairs
+    const statements: PlacedStatement[] = [];
     const lines = scanned.map((l) => l.raw);
     const out: string[][] = lines.map(() => []);
     // Classification text per line, computed once (used by lookaheads)
@@ -512,15 +536,11 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
 
         if (/^#(?:if|elseif|else|end\s+if)\b/.test(norm)) {
             const directive = classify(norm);
-            if (checkers) checkStatement(checkers, directive, i);
+            statements.push({ statement: directive, line: i });
             const c = directive.does;
             if (c === "opener") {
                 emitLine(indentLevel + branches.length);
                 branches.push({ indentLevel, stack: [...stack], parenDepth, continuesStatement, afterAttribute });
-                if (checkers) {
-                    checkers.branchStarts.push(checkers.code.snapshot());
-                    checkers.directives.open("#if", i);
-                }
             } else if (c === "else") {
                 const branch = branches[branches.length - 1];
                 if (branch) {
@@ -562,8 +582,8 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
         // A line can hold several statements separated by ":", e.g.
         // "Try : x = 1 : Catch : End Try". The line is drawn at the indent of its
         // first statement; every statement then updates the block state.
-        const statements = isContinuation ? [norm] : splitStatements(norm);
-        const head = statements[0] ?? "";
+        const parts = isContinuation ? [norm] : splitStatements(norm);
+        const head = parts[0] ?? "";
         // An If whose header continues on the next lines ("If a _" / "OrElse b Then x")
         // is single-line or a block depending on what follows its Then, so it
         // is classified on the whole statement.
@@ -577,7 +597,7 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
 
         // ── Pre-line dedent ──────────────────────────────────────────────────────
         const preDedent = (st: Statement): (StackEntry & { kind: "lambda" }) | null => {
-            if (checkers) checkStatement(checkers, st, i);
+            statements.push({ statement: st, line: i });
             switch (st.does) {
                 case "closer": {
                     const top = stack.length > 0 ? stack[stack.length - 1] : null;
@@ -643,10 +663,6 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
 
         // ── Post-line indent ─────────────────────────────────────────────────────
         const postIndent = (st: Statement, extra: number) => {
-            if (checkers && (st.does === "opener" || st.does === "lambda" || st.does === "select")) {
-                if (st.opens === "#if") checkers.branchStarts.push(checkers.code.snapshot());
-                (st.directive ? checkers.directives : checkers.code).open(st.opens, i);
-            }
             switch (st.does) {
                 case "opener":
                     stack.push({ kind: "block", keyword: st.opens });
@@ -684,7 +700,7 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
         postIndent(first, continuationExtra);
 
         // The other statements on the line ("... : Catch : End Try")
-        for (const text of statements.slice(1)) {
+        for (const text of parts.slice(1)) {
             const statement = classify(text, nextNorm, innermostBlock(stack));
             const lambda = preDedent(statement);
             if (lambda) indentLevel = lambda.outerLevel;
@@ -692,7 +708,7 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
         }
 
         // ── Blank line after End Sub / End Function / End Property ───────────────
-        const lastStatement = statements[statements.length - 1] ?? "";
+        const lastStatement = parts[parts.length - 1] ?? "";
         if (opts.blankLineAfterBlock && BLOCK_ENDERS.has(lastStatement) && !closedLambda) {
             const nextLine = lines[i + 1];
             if (nextLine !== undefined && nextLine.trim() !== "") {
@@ -701,7 +717,7 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
         }
     }
 
-    return out;
+    return { out, statements };
 }
 
 /** Reports what a statement does to the open blocks: it closes some, starts a section, or is code in the section around it. */

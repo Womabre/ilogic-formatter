@@ -748,11 +748,43 @@ const MODIFIERS = new Set([
     "readonly", "writeonly", "withevents", "async", "iterator",
     "widening", "narrowing",
 ]);
-const BLOCK_OPENERS = new Set([
-    "for", "while", "do", "sub", "function", "property", "get", "set",
-    "with", "using", "synclock", "try", "class", "interface", "structure",
-    "enum", "module", "namespace", "operator",
-]);
+/**
+ * Every kind of block, by the keyword that opens it, with the statement that
+ * closes it. `opens` says how the opener is recognised: "keyword" when the
+ * statement's keyword is enough (after the checks in classifyLine for members
+ * without a body), "rule" when classifyLine has a rule of its own for it
+ * (single-line If, Select Case, a Custom Event and its accessors).
+ */
+const BLOCKS: readonly { keyword: string; closer: string; opens: "keyword" | "rule" }[] = [
+    { keyword: "if", closer: "end if", opens: "rule" },
+    { keyword: "select", closer: "end select", opens: "rule" },
+    { keyword: "for", closer: "next", opens: "keyword" },
+    { keyword: "do", closer: "loop", opens: "keyword" },
+    { keyword: "while", closer: "end while", opens: "keyword" },
+    { keyword: "sub", closer: "end sub", opens: "keyword" },
+    { keyword: "function", closer: "end function", opens: "keyword" },
+    { keyword: "property", closer: "end property", opens: "keyword" },
+    { keyword: "get", closer: "end get", opens: "keyword" },
+    { keyword: "set", closer: "end set", opens: "keyword" },
+    { keyword: "operator", closer: "end operator", opens: "keyword" },
+    { keyword: "with", closer: "end with", opens: "keyword" },
+    { keyword: "using", closer: "end using", opens: "keyword" },
+    { keyword: "synclock", closer: "end synclock", opens: "keyword" },
+    { keyword: "try", closer: "end try", opens: "keyword" },
+    { keyword: "class", closer: "end class", opens: "keyword" },
+    { keyword: "interface", closer: "end interface", opens: "keyword" },
+    { keyword: "structure", closer: "end structure", opens: "keyword" },
+    { keyword: "enum", closer: "end enum", opens: "keyword" },
+    { keyword: "module", closer: "end module", opens: "keyword" },
+    { keyword: "namespace", closer: "end namespace", opens: "keyword" },
+    { keyword: "event", closer: "end event", opens: "rule" },
+    { keyword: "addhandler", closer: "end addhandler", opens: "rule" },
+    { keyword: "removehandler", closer: "end removehandler", opens: "rule" },
+    { keyword: "raiseevent", closer: "end raiseevent", opens: "rule" },
+];
+const BLOCK_OPENERS = new Set(BLOCKS.filter((b) => b.opens === "keyword").map((b) => b.keyword));
+/** "end if", "end sub", ...: the two-word closers. Next and Loop are closers of one word. */
+const END_CLOSERS = new Set(BLOCKS.map((b) => b.closer).filter((closer) => closer.startsWith("end ")));
 const EVENT_ACCESSORS = new Set(["addhandler", "removehandler", "raiseevent"]);
 // "Custom Event X As EventHandler", after any modifiers
 const CUSTOM_EVENT = /^(?:[a-z]+\s+)*custom\s+event\b/;
@@ -823,14 +855,7 @@ function classifyLine(statement: string, nextNorm: string | null = null, contain
     const two = words.slice(0, 2).join(" ");
 
     if (two === "end select") return "end-select";
-    if (two === "end if" || two === "end sub" || two === "end function" ||
-        two === "end property" || two === "end get" || two === "end set" ||
-        two === "end class" || two === "end interface" || two === "end structure" ||
-        two === "end enum" || two === "end module" || two === "end namespace" ||
-        two === "end with" || two === "end using" || two === "end synclock" ||
-        two === "end try" || two === "end while" || two === "end operator" || two === "end event" ||
-        two === "end addhandler" || two === "end removehandler" || two === "end raiseevent")
-        return "closer";
+    if (END_CLOSERS.has(two)) return "closer";
 
     if (first === "next" || first === "loop") return "closer"; // "Next i" etc.
     if (two === "select case" || first === "select") return "select";
@@ -973,7 +998,7 @@ function splitStatements(norm: string): string[] {
 
 // Keywords that can only begin a statement, never continue one
 const STATEMENT_ONLY = new RegExp("^(?:" + [
-    "end\\s+(?:if|sub|function|property|get|set|class|interface|structure|enum|module|namespace|with|using|synclock|try|while|select|operator|event|addhandler|removehandler|raiseevent)\\b",
+    "end\\s+(?:" + [...END_CLOSERS].map((closer) => closer.slice(4)).join("|") + ")\\b",
     "(?:next|loop|else|elseif|case|catch|finally|dim|for|return|try|do|while|using|throw|exit)\\b",
     "select\\s+case\\b",
     "if\\b.*\\bthen\\b", // an If statement; the If() operator never has Then

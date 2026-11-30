@@ -223,6 +223,11 @@ describe("indentation and pairing on unbalanced rules", () => {
             "If a Then\n    For i = 1 To 2\n    Else\n        Try\n            While b\n            Catch\n            End Try\n        End If\n",
             ["2: For is not closed before the Else on line 3","5: While is not closed before the Catch on line 6"],
             ["if 1-8","try 4-7"]],
+        ["an If whose header continues onto a line that reads as a declaration is still an If",
+            "If a OrElse\npublic custom event Moved as EventHandler\n",
+            "If a OrElse\n        Public custom Event Moved As EventHandler\n",
+            ["1: If is never closed"],
+            []],
     ];
     for (const [name, text, formatted, problems, spans] of pinned) {
         test(name, () => {

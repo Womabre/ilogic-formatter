@@ -104,6 +104,30 @@ type StackEntry =
     | { kind: "select"; level: number };
 type LineClass = "opener" | "lambda" | "closer" | "end-select" | "select" | "case" | "else" | "catch" | "finally" | "none";
 
+/**
+ * One statement as the classifier read it: what it does to the blocks around
+ * it, with everything indentation and pairing need to act on that, so neither
+ * reads the statement's text again.
+ */
+type Statement = {
+    /** A directive (#If, #Else, ...): paired apart from the code blocks. */
+    readonly directive: boolean;
+    /** No statement at all: a comment-only line. */
+    readonly empty: boolean;
+} & (
+    /** Opens a block of keyword `opens`: "sub", "if", "#if", "select", "lambda_sub", "lambda_function", ... */
+    | { readonly does: "opener" | "lambda" | "select"; readonly opens: string }
+    /**
+     * Closes the innermost block of one of `closes` (End Sub closes a Sub lambda
+     * or a Sub; the last keyword names the block in messages), `count` times
+     * (Next j, i closes two loops). `name` is the statement in canonical casing.
+     */
+    | { readonly does: "closer" | "end-select"; readonly closes: readonly string[]; readonly count: number; readonly name: string }
+    /** Starts a section of the block of keyword `within` it must sit directly in. */
+    | { readonly does: MiddleKind; readonly within: string; readonly name: string }
+    | { readonly does: "none" }
+);
+
 /** Next j, i closes both loops; an ordinary closer closes one block. */
 function closingBlockCount(statement: string): number {
     const next = /^next\b(.*)$/.exec(statement);
@@ -265,7 +289,7 @@ class BlockChecker {
      * (End Sub closes a Sub lambda or a Sub, whichever is innermost). The last
      * keyword names the block in messages.
      */
-    close(keywords: string[], closer: string, line: number): void {
+    close(keywords: readonly string[], closer: string, line: number): void {
         const match = this.find(keywords);
         if (match < 0) {
             this.problems.push({ line, message: `${closer} has no matching ${blockName(keywords[keywords.length - 1])}` });
@@ -278,7 +302,7 @@ class BlockChecker {
     }
 
     /** "Else", "Case", "Catch", ...: must sit directly inside one of `keywords`. Starts an empty section. */
-    middle(keywords: string[], kind: MiddleKind, statement: string, line: number): void {
+    middle(keywords: readonly string[], kind: MiddleKind, statement: string, line: number): void {
         const match = this.find(keywords);
         if (match < 0) {
             this.problems.push({ line, message: `${statement} has no matching ${blockName(keywords[0])}` });
@@ -313,7 +337,7 @@ class BlockChecker {
         return this.problems;
     }
 
-    private find(keywords: string[]): number {
+    private find(keywords: readonly string[]): number {
         for (let k = this.stack.length - 1; k >= 0; k--) {
             if (keywords.includes(this.stack[k].keyword)) return k;
         }
@@ -487,8 +511,9 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
         };
 
         if (/^#(?:if|elseif|else|end\s+if)\b/.test(norm)) {
-            const c = classifyLine(norm);
-            if (checkers) checkStatement(checkers, c, norm, i);
+            const directive = classify(norm);
+            if (checkers) checkStatement(checkers, directive, i);
+            const c = directive.does;
             if (c === "opener") {
                 emitLine(indentLevel + branches.length);
                 branches.push({ indentLevel, stack: [...stack], parenDepth, continuesStatement, afterAttribute });
@@ -545,14 +570,15 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
         const headStatement = /^if\b/.test(head) && (endsWithContinuation(head) || countNetParens(casedTokens) > 0)
             ? joinContinuation(head, lineText, i + 1, lines.length)
             : head;
-        const cls: LineClass = isContinuation
-            ? (isLambdaOpener(norm) ? "lambda" : "none")
-            : classifyLine(headStatement, nextNorm, innermostBlock(stack));
+        const first: Statement = isContinuation
+            ? describe(isLambdaOpener(norm) ? "lambda" : "none", norm)
+            // What it does is decided on the whole statement; which block it opens, on its own line
+            : describe(classifyLine(headStatement, nextNorm, innermostBlock(stack)), head);
 
         // ── Pre-line dedent ──────────────────────────────────────────────────────
-        const preDedent = (c: LineClass, statement: string): (StackEntry & { kind: "lambda" }) | null => {
-            if (checkers) checkStatement(checkers, c, statement, i);
-            switch (c) {
+        const preDedent = (st: Statement): (StackEntry & { kind: "lambda" }) | null => {
+            if (checkers) checkStatement(checkers, st, i);
+            switch (st.does) {
                 case "closer": {
                     const top = stack.length > 0 ? stack[stack.length - 1] : null;
                     if (top?.kind === "lambda") {
@@ -560,7 +586,7 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
                         indentLevel = top.level - 1;
                         return top;
                     }
-                    for (let k = 0; k < closingBlockCount(statement); k++) {
+                    for (let k = 0; k < st.count; k++) {
                         indentLevel = Math.max(0, indentLevel - 1);
                         for (let j = stack.length - 1; j >= 0; j--) {
                             if (stack[j].kind === "block") { stack.splice(j, 1); break; }
@@ -596,7 +622,7 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
             }
             return null;
         };
-        const closedLambda = preDedent(cls, headStatement);
+        const closedLambda = preDedent(first);
 
         // ── Emit line ────────────────────────────────────────────────────────────
         const continuationExtra = isContinuation ? 1 : 0;
@@ -616,20 +642,14 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
         afterAttribute = norm !== "" && endsAttribute(norm);
 
         // ── Post-line indent ─────────────────────────────────────────────────────
-        const postIndent = (c: LineClass, statement: string, extra: number) => {
-            if (checkers) {
-                const checker = stripAttributes(statement).startsWith("#") ? checkers.directives : checkers.code;
-                if (c === "opener") {
-                    const keyword = blockKeyword(statement);
-                    if (keyword === "#if") checkers.branchStarts.push(checkers.code.snapshot());
-                    checker.open(keyword, i);
-                }
-                else if (c === "lambda") checker.open("lambda_" + (lambdaKeyword(statement) ?? "sub"), i);
-                else if (c === "select") checker.open("select", i);
+        const postIndent = (st: Statement, extra: number) => {
+            if (checkers && (st.does === "opener" || st.does === "lambda" || st.does === "select")) {
+                if (st.opens === "#if") checkers.branchStarts.push(checkers.code.snapshot());
+                (st.directive ? checkers.directives : checkers.code).open(st.opens, i);
             }
-            switch (c) {
+            switch (st.does) {
                 case "opener":
-                    stack.push({ kind: "block", keyword: blockKeyword(statement) });
+                    stack.push({ kind: "block", keyword: st.opens });
                     indentLevel++;
                     break;
                 case "lambda":
@@ -661,14 +681,14 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
                     break;
             }
         };
-        postIndent(cls, head, continuationExtra);
+        postIndent(first, continuationExtra);
 
         // The other statements on the line ("... : Catch : End Try")
-        for (const statement of statements.slice(1)) {
-            const c = classifyLine(statement, nextNorm, innermostBlock(stack));
-            const lambda = preDedent(c, statement);
+        for (const text of statements.slice(1)) {
+            const statement = classify(text, nextNorm, innermostBlock(stack));
+            const lambda = preDedent(statement);
             if (lambda) indentLevel = lambda.outerLevel;
-            postIndent(c, statement, 0);
+            postIndent(statement, 0);
         }
 
         // ── Blank line after End Sub / End Function / End Property ───────────────
@@ -684,57 +704,38 @@ function formatLines(text: string, opts: Required<FormatOptions>, checkers?: Che
     return out;
 }
 
-/** Reports what a closing or middle statement (End If, Else, Case, ...) does to the open blocks. */
-function checkStatement(checkers: Checkers, c: LineClass, statement: string, line: number): void {
-    const s = stripAttributes(statement).trim();
-    if (s === "") return; // a comment-only or blank line holds no statement
-    const directive = s.startsWith("#");
-    const checker = directive ? checkers.directives : checkers.code;
-    const prefix = directive ? "#" : "";
-    const words = s.match(/[a-z][a-z0-9_]*/g) ?? [];
-    const name = statementName(statement);
+/** Reports what a statement does to the open blocks: it closes some, starts a section, or is code in the section around it. */
+function checkStatement(checkers: Checkers, st: Statement, line: number): void {
+    if (st.empty) return;
+    const checker = st.directive ? checkers.directives : checkers.code;
     // Every statement is code in the section around it, except the Else/Case/Catch
     // that starts a section of its own block. A directive is code in the section
     // of the code block around it; a closer, in the section the closed block sat in.
-    const isMiddle = c === "case" || c === "else" || c === "catch" || c === "finally";
     const markCode = () => {
         checkers.code.code();
-        if (!directive) checkers.directives.code();
+        if (!st.directive) checkers.directives.code();
     };
-    switch (c) {
-        case "closer": {
-            if (words[0] === "next") {
-                for (let k = 0; k < closingBlockCount(s); k++) checker.close(["for"], name, line);
-            } else if (words[0] === "loop") {
-                checker.close(["do"], name, line);
-            } else {
-                if (directive && words[1] === "if") checkers.branchStarts.pop();
-                // End Sub / End Function close a lambda of that kind too
-                const keyword = prefix + (words[1] ?? "");
-                const keywords = keyword === "sub" || keyword === "function" ? ["lambda_" + keyword, keyword] : [keyword];
-                checker.close(keywords, name, line);
-            }
-            return markCode();
-        }
+    switch (st.does) {
+        case "closer":
         case "end-select":
-            checker.close(["select"], name, line);
+            if (st.directive && st.closes.includes("#if")) checkers.branchStarts.pop();
+            for (let k = 0; k < st.count; k++) checker.close(st.closes, st.name, line);
             return markCode();
-        case "case":
-            return checker.middle(["select"], "case", name, line);
         case "else":
             // #Else / #ElseIf: the code in this branch starts from the state at #If
-            if (directive) {
+            if (st.directive) {
                 const start = checkers.branchStarts[checkers.branchStarts.length - 1];
                 if (start) checkers.code.restore(start);
                 checkers.code.code();
             }
-            return checker.middle([prefix + "if"], "else", name, line);
+            return checker.middle([st.within], st.does, st.name, line);
+        case "case":
         case "catch":
         case "finally":
-            return checker.middle(["try"], c, name, line);
+            return checker.middle([st.within], st.does, st.name, line);
     }
     // Openers mark the section they open in, before postIndent opens their block
-    if (!isMiddle) markCode();
+    markCode();
 }
 
 // ── Classifier ───────────────────────────────────────────────────────────────
@@ -837,6 +838,48 @@ function innermostBlock(stack: StackEntry[]): string | null {
         if (entry.kind === "block") return entry.keyword;
     }
     return null;
+}
+
+/** Classifies a statement and reads off what indentation and pairing need to act on it. */
+function classify(statement: string, nextNorm: string | null = null, container: string | null = null): Statement {
+    return describe(classifyLine(statement, nextNorm, container), statement);
+}
+
+/** The statement value for a statement already known to do `does`. */
+function describe(does: LineClass, statement: string): Statement {
+    const s = stripAttributes(statement).trim();
+    const directive = s.startsWith("#");
+    const base = { directive, empty: s === "" };
+    const prefix = directive ? "#" : "";
+    switch (does) {
+        case "opener":
+            return { ...base, does, opens: blockKeyword(statement) };
+        case "lambda":
+            return { ...base, does, opens: "lambda_" + (lambdaKeyword(statement) ?? "sub") };
+        case "select":
+            return { ...base, does, opens: "select" };
+        case "end-select":
+            return { ...base, does, closes: ["select"], count: 1, name: statementName(statement) };
+        case "closer": {
+            const words = s.match(/[a-z][a-z0-9_]*/g) ?? [];
+            const name = statementName(statement);
+            if (words[0] === "next") return { ...base, does, closes: ["for"], count: closingBlockCount(s), name };
+            if (words[0] === "loop") return { ...base, does, closes: ["do"], count: 1, name };
+            // End Sub / End Function close a lambda of that kind too
+            const keyword = prefix + (words[1] ?? "");
+            const closes = keyword === "sub" || keyword === "function" ? ["lambda_" + keyword, keyword] : [keyword];
+            return { ...base, does, closes, count: 1, name };
+        }
+        case "case":
+            return { ...base, does, within: "select", name: statementName(statement) };
+        case "else":
+            return { ...base, does, within: prefix + "if", name: statementName(statement) };
+        case "catch":
+        case "finally":
+            return { ...base, does, within: "try", name: statementName(statement) };
+        case "none":
+            return { ...base, does };
+    }
 }
 
 /**

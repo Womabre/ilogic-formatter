@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { dirname } from "path";
-import { CONFIG_FILE, ConfigError, configFor, isRuleFile, resolveSettings, RuleSettings, SettingsLayer } from "./config";
+import { CONFIG_FILE, CONFIG_KEYS, ConfigError, configFor, isRuleFile, resolveSettings, RuleSettings, SettingsLayer, settingsLayer } from "./config";
 import { analyzeBlocks, BlockProblem, enterEdits, format, FormatOptions, formatRange } from "./formatter";
 import { foldingRanges, outline, OutlineSymbol, SymbolKind } from "./structure";
 import { hoverAt, memberInsertion, memberMarkdown, objectMarkdown, signatureAt, suggestionsFor } from "./completion";
@@ -70,27 +70,18 @@ export function activate(context: vscode.ExtensionContext) {
      * the editor's Tab Size / Insert Spaces, then the ilogicFormatter settings
      * (indentSize and useTabs only when set explicitly), then the
      * .ilogicformat.json next to or above the file, so the editor formats the
-     * way ilogic-format does. Out-of-range numbers from settings.json are clamped.
+     * way ilogic-format does. Out-of-range numbers from settings.json are
+     * brought into range, and a value that cannot be used counts as not set.
      */
     function ruleSettings(document: vscode.TextDocument, editor?: EditorIndent): RuleSettings {
         const config = vscode.workspace.getConfiguration("ilogicFormatter", document);
-        const indentSize = config.get<number | null>("indentSize", null);
-        const editorIndent: SettingsLayer = {
-            indentSize: typeof editor?.tabSize === "number" ? clamp(editor.tabSize, 1, 16, 4) : undefined,
+        const editorIndent = settingsLayer({
+            indentSize: editor?.tabSize,
             useTabs: typeof editor?.insertSpaces === "boolean" ? !editor.insertSpaces : undefined,
-        };
-        const settings: SettingsLayer = {
-            indentSize: indentSize === null ? undefined : clamp(indentSize, 1, 16, 4),
-            useTabs: config.get<boolean | null>("useTabs", null) ?? undefined,
-            maxBlankLines: clamp(config.get("maxBlankLines", 1), 0, 100, 1),
-            blankLineAfterBlock: config.get("blankLineAfterBlock", true),
-            normalizeKeywords: config.get("normalizeKeywords", true),
-            normalizeComments: config.get("normalizeComments", true),
-            normalizeUnicode: config.get("normalizeUnicode", true),
-            disabledHints: config.get<LintRule[]>("disabledHints", []),
-            allowCommentedCatch: config.get("allowCommentedCatch", false),
-            vbFilesAreILogic: config.get("vbFilesAreILogic", true),
-        };
+        }, "repair").layer;
+        // null is how settings.json leaves indentSize and useTabs to the editor
+        const settings = settingsLayer(
+            Object.fromEntries(Object.keys(CONFIG_KEYS).map((key) => [key, config.get<unknown>(key) ?? undefined])), "repair").layer;
         return resolveSettings(editorIndent, settings, fileConfig(document));
     }
 
@@ -463,11 +454,6 @@ export function activate(context: vscode.ExtensionContext) {
         for (const e of formatDocumentEdits(editor.document, editor.options)) edit.replace(e.range, e.newText);
     });
     context.subscriptions.push(command);
-}
-
-function clamp(value: number, min: number, max: number, fallback: number): number {
-    if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-    return Math.min(max, Math.max(min, Math.floor(value)));
 }
 
 export function deactivate() {}

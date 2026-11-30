@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { CONFIG_FILE, CONFIG_KEYS, ConfigError, configFor, findConfigFile, isRuleFile, parseConfig, resolveSettings } from "../src/config";
+import { CONFIG_FILE, CONFIG_KEYS, ConfigError, configFor, findConfigFile, isRuleFile, parseConfig, resolveSettings, settingsLayer } from "../src/config";
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "ilogic-config-")));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -62,6 +62,27 @@ describe(".ilogicformat.json", () => {
         const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8"));
         expect(pkg.contributes.jsonValidation[0]).toEqual({ fileMatch: CONFIG_FILE, url: "./schemas/ilogicformat.schema.json" });
         expect(schema.properties.disabledHints.items.enum).toEqual(pkg.contributes.configuration.properties["ilogicFormatter.disabledHints"].items.enum);
+    });
+});
+
+describe("a settings layer", () => {
+    test("holds the usable values; the others are listed, not kept", () => {
+        const { layer, problems } = settingsLayer({ indentSize: 2, maxBlankLines: 500, useTabs: "yes", normalizeKeywords: undefined, colour: "red", disabledHints: ["msgbox", "typo"] });
+        expect(layer).toEqual({ indentSize: 2 });
+        expect(problems.map((p) => [p.key, p.known])).toEqual([["maxBlankLines", true], ["useTabs", true], ["colour", false], ["disabledHints", true]]);
+        expect(problems[0].message).toBe("must be a whole number from 0 to 100");
+    });
+
+    test("repair brings a value to the nearest usable one, where there is one", () => {
+        const { layer, problems } = settingsLayer(
+            { indentSize: 99, maxBlankLines: -3.5, useTabs: "yes", disabledHints: ["msgbox", "typo"], normalizeUnicode: null }, "repair");
+        expect(layer).toEqual({ indentSize: 16, maxBlankLines: 0, disabledHints: ["msgbox"] });
+        expect(problems.map((p) => p.key)).toEqual(["useTabs", "normalizeUnicode"]);
+        expect(settingsLayer({ indentSize: 2.9, maxBlankLines: NaN }, "repair").layer).toEqual({ indentSize: 2 });
+    });
+
+    test("is never fooled by a key every object has", () => {
+        expect(settingsLayer({ toString: 1, constructor: true }).problems.map((p) => p.known)).toEqual([false, false]);
     });
 });
 

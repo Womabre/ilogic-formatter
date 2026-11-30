@@ -207,6 +207,20 @@ describe("extension", () => {
         expect(apply(text, actions[0].edit!.edits)).toBe("Try\n  x()\nCatch ex As Exception\n  Logger.Error(\"Failed: \" & ex.Message)\nEnd Try\n");
     });
 
+    test("settings.json values that cannot be used are brought into range or count as not set", () => {
+        const text = "Sub Main()\nx = 1\n\n\n\ny = 2\nEnd Sub\n";
+        const formatted = (settings: Record<string, unknown>, editor: Record<string, unknown> = { tabSize: 4, insertSpaces: true }) => {
+            const doc = document(text);
+            start([doc], settings);
+            const edits = state.providers.format[0].provider.provideDocumentFormattingEdits(doc, editor);
+            return apply(text, edits.map((e: any) => ({ range: e.range, text: e.newText })));
+        };
+        expect(formatted({ indentSize: 99, maxBlankLines: -1 })).toBe(format(text, { indentSize: 16, maxBlankLines: 0 }));
+        // Not a number: the editor's Tab Size decides, as when the setting is left empty
+        expect(formatted({ indentSize: "wide", useTabs: "yes" }, { tabSize: 2, insertSpaces: true })).toBe(format(text, { indentSize: 2 }));
+        expect(formatted({ indentSize: null, useTabs: null }, { tabSize: "auto", insertSpaces: false })).toBe(format(text, { useTabs: true }));
+    });
+
     test(".vb files open as iLogic VB by default; .vbs and friends are left alone", () => {
         const rule = document("x = 1\n", "vb", "/rules/Flange.vb");
         const script = document("x = 1\n", "vb", "/scripts/tool.vbs");

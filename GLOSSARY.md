@@ -31,6 +31,10 @@ _Avoid_: block check
 The `.ilogicformat.json` nearest at or above a rule's folder, holding the formatting and hint choices for the rules below it.
 _Avoid_: config file
 
+**Settings layer**:
+The choices one source makes (the editor's settings, the settings file, or command-line flags), checked so it holds only values a setting may hold. A key it leaves unset is decided by a less specific layer.
+_Avoid_: partial config, overrides
+
 **Rule settings**:
 The formatting and hint choices that apply to one rule, taken from the defaults, the editor's settings, the settings file and command-line flags, the most specific source winning.
 _Avoid_: options, config

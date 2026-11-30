@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { dirname, resolve } from "path";
-import { CONFIG_FILE, ConfigError, configFor, isRuleFile, readConfigFile, resolveSettings, RuleSettings, SettingsLayer } from "./config";
+import { CONFIG_FILE, ConfigError, configFor, isRuleFile, readConfigFile, resolveSettings, RuleSettings, SettingsLayer, settingsLayer } from "./config";
 import { analyzeBlocks, format, FormatOptions } from "./formatter";
 import { lint, LINT_RULES, LintRule } from "./lint";
 
@@ -27,9 +27,9 @@ Output
   --json             Machine-readable results on stdout
 
 Formatting
-  --indent-size N    Spaces per indent level (default 4)
+  --indent-size N    Spaces per indent level, 1 to 16 (default 4)
   --use-tabs         Indent with tabs
-  --max-blank-lines N  Consecutive blank lines kept (default 1)
+  --max-blank-lines N  Consecutive blank lines kept, 0 to 100 (default 1)
   --no-blank-line-after-block   No blank line after End Sub / Function / Property
   --no-normalize-keywords       Keep keyword casing as written
   --no-normalize-comments       Keep comments as written
@@ -82,9 +82,11 @@ class UsageError extends Error {}
 
 function parseArgs(argv: string[]): Args | "help" | "version" {
     const args: Args = { paths: [], check: false, write: false, lint: false, stdin: false, json: false, options: {}, disabledHints: [] };
-    const number = (flag: string, value: string | undefined, min: number): number => {
-        const n = Number(value);
-        if (value === undefined || !Number.isInteger(n) || n < min) throw new UsageError(`${flag} needs a whole number of at least ${min}`);
+    // A number flag holds what its setting may hold, checked by the same rule as the settings file
+    const number = (flag: string, key: "indentSize" | "maxBlankLines", value: string | undefined): number => {
+        const n = value === undefined ? NaN : Number(value);
+        const [problem] = settingsLayer({ [key]: n }).problems;
+        if (problem) throw new UsageError(`${flag} ${problem.message}`);
         return n;
     };
     for (let i = 0; i < argv.length; i++) {
@@ -100,8 +102,8 @@ function parseArgs(argv: string[]): Args | "help" | "version" {
             case "--include-vb": args.vb = true; break;
             case "--no-vb": args.vb = false; break;
             case "--use-tabs": args.options.useTabs = true; break;
-            case "--indent-size": args.options.indentSize = number(a, argv[++i], 1); break;
-            case "--max-blank-lines": args.options.maxBlankLines = number(a, argv[++i], 0); break;
+            case "--indent-size": args.options.indentSize = number(a, "indentSize", argv[++i]); break;
+            case "--max-blank-lines": args.options.maxBlankLines = number(a, "maxBlankLines", argv[++i]); break;
             case "--no-blank-line-after-block": args.options.blankLineAfterBlock = false; break;
             case "--no-normalize-keywords": args.options.normalizeKeywords = false; break;
             case "--no-normalize-comments": args.options.normalizeComments = false; break;

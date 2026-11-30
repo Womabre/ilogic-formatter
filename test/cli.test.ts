@@ -171,6 +171,12 @@ describe("ilogic-format", () => {
         expect(run([]).code).toBe(2);
         expect(run(["--bogus", "x"]).code).toBe(2);
         expect(run(["--indent-size", "0", "x"]).code).toBe(2);
+        // A flag holds what its setting may hold in a settings file
+        const tooWide = run(["--indent-size", "17", "x"]);
+        expect([tooWide.code, tooWide.err]).toEqual([2, "ilogic-format: --indent-size must be a whole number from 1 to 16\n"]);
+        expect(run(["--max-blank-lines", "101", "x"]).err).toContain("--max-blank-lines must be a whole number from 0 to 100");
+        expect(run(["--max-blank-lines", "x"]).err).toContain("--max-blank-lines must be a whole number from 0 to 100");
+        expect(run(["--indent-size"]).code).toBe(2);
         expect(run([join(dir, "missing.iLogicVb")]).code).toBe(2);
         expect(run(["--help"]).out).toContain("Exit codes");
     });

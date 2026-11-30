@@ -26,46 +26,90 @@ export interface SettingsLayer extends FormatOptions {
 
 export class ConfigError extends Error {}
 
-type Check = (value: unknown) => string | null;
-const boolean: Check = (v) => (typeof v === "boolean" ? null : "must be true or false");
-const whole = (min: number, max: number): Check => (v) =>
-    typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? null : `must be a whole number from ${min} to ${max}`;
+/** What a setting may hold: true or false, a whole number in a range, or a list of hint names. */
+type Kind = "boolean" | "hints" | { readonly min: number; readonly max: number };
 
-/** Every key a config file may hold, with its check. schemas/ilogicformat.schema.json lists the same keys. */
-export const CONFIG_KEYS: Record<keyof SettingsLayer, Check> = {
-    indentSize: whole(1, 16),
-    useTabs: boolean,
-    maxBlankLines: whole(0, 100),
-    blankLineAfterBlock: boolean,
-    normalizeKeywords: boolean,
-    normalizeComments: boolean,
-    normalizeUnicode: boolean,
-    allowCommentedCatch: boolean,
-    vbFilesAreILogic: boolean,
-    disabledHints: (v) =>
-        Array.isArray(v) && v.every((rule) => (LINT_RULES as readonly unknown[]).includes(rule))
-            ? null
-            : `must be a list of: ${LINT_RULES.join(", ")}`,
+/** Every setting a layer may hold, with what it may hold. schemas/ilogicformat.schema.json lists the same keys. */
+export const CONFIG_KEYS: Record<keyof SettingsLayer, Kind> = {
+    indentSize: { min: 1, max: 16 },
+    useTabs: "boolean",
+    maxBlankLines: { min: 0, max: 100 },
+    blankLineAfterBlock: "boolean",
+    normalizeKeywords: "boolean",
+    normalizeComments: "boolean",
+    normalizeUnicode: "boolean",
+    allowCommentedCatch: "boolean",
+    vbFilesAreILogic: "boolean",
+    disabledHints: "hints",
 };
+
+/** A value a settings layer cannot hold. */
+export interface SettingProblem {
+    readonly key: string;
+    /** What the value must be ("must be a whole number from 1 to 16"), or the known settings for a key that is not one. */
+    readonly message: string;
+    /** False when `key` is not a setting at all. */
+    readonly known: boolean;
+}
+
+const isHint = (rule: unknown): rule is LintRule => (LINT_RULES as readonly unknown[]).includes(rule);
+
+/** The value to keep for a setting, or what is wrong with it. */
+function checkValue(kind: Kind, value: unknown, repair: boolean): { value: unknown } | { problem: string } {
+    if (kind === "boolean") return typeof value === "boolean" ? { value } : { problem: "must be true or false" };
+    if (kind === "hints") {
+        if (Array.isArray(value) && value.every(isHint)) return { value };
+        if (repair && Array.isArray(value)) return { value: value.filter(isHint) };
+        return { problem: `must be a list of: ${LINT_RULES.join(", ")}` };
+    }
+    const { min, max } = kind;
+    if (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max) return { value };
+    if (repair && typeof value === "number" && Number.isFinite(value)) return { value: Math.min(max, Math.max(min, Math.floor(value))) };
+    return { problem: `must be a whole number from ${min} to ${max}` };
+}
+
+/**
+ * Checks the values one source holds (the settings file, the editor's
+ * settings, command-line flags) and returns them as a settings layer, with
+ * every value that cannot be used left out of the layer and listed as a
+ * problem. What to do about a problem is the caller's choice: refuse the
+ * file, name the flag, or go on without that value. An `undefined` value is
+ * an unset key.
+ *
+ * With `invalid` "repair", a value that has a nearest usable one is brought
+ * to it instead of being reported: a number is rounded down and moved into
+ * its range, and unknown names are dropped from a list of hints.
+ */
+export function settingsLayer(values: Readonly<Record<string, unknown>>, invalid: "reject" | "repair" = "reject"): { layer: SettingsLayer; problems: SettingProblem[] } {
+    const layer: Record<string, unknown> = {};
+    const problems: SettingProblem[] = [];
+    for (const [key, value] of Object.entries(values)) {
+        if (value === undefined) continue;
+        if (!Object.prototype.hasOwnProperty.call(CONFIG_KEYS, key)) {
+            problems.push({ key, message: `(known: ${Object.keys(CONFIG_KEYS).join(", ")})`, known: false });
+            continue;
+        }
+        const checked = checkValue(CONFIG_KEYS[key as keyof SettingsLayer], value, invalid === "repair");
+        if ("problem" in checked) problems.push({ key, message: checked.problem, known: true });
+        else layer[key] = checked.value;
+    }
+    return { layer: layer as SettingsLayer, problems };
+}
 
 /** Parses and checks the text of a config file. `path` is only used in messages. */
 export function parseConfig(text: string, path: string): SettingsLayer {
     let data: unknown;
     try {
-        data = JSON.parse(text.replace(/^﻿/, ""));
+        data = JSON.parse(text.replace(/^\uFEFF/, ""));
     } catch (e) {
         throw new ConfigError(`${path}: not valid JSON (${(e as Error).message})`);
     }
     if (typeof data !== "object" || data === null || Array.isArray(data)) throw new ConfigError(`${path}: must be a JSON object`);
-    for (const [key, value] of Object.entries(data)) {
-        if (key === "$schema") continue;
-        const check = (CONFIG_KEYS as Record<string, Check | undefined>)[key];
-        if (!check) throw new ConfigError(`${path}: unknown setting "${key}" (known: ${Object.keys(CONFIG_KEYS).join(", ")})`);
-        const problem = check(value);
-        if (problem) throw new ConfigError(`${path}: "${key}" ${problem}`);
-    }
-    const { $schema: _schema, ...config } = data as Record<string, unknown>;
-    return config as SettingsLayer;
+    const { $schema: _schema, ...values } = data as Record<string, unknown>;
+    const { layer, problems } = settingsLayer(values);
+    const [problem] = problems;
+    if (problem) throw new ConfigError(`${path}: ${problem.known ? "" : "unknown setting "}"${problem.key}" ${problem.message}`);
+    return layer;
 }
 
 /** The nearest config file at or above `dir`, or null. */
@@ -125,7 +169,7 @@ export interface RuleSettings {
  * the settings file; or the settings file, then command-line flags). For each
  * choice the most specific layer that sets it wins; disabled hints from every
  * layer add up. A layer that leaves a key unset (undefined or null) never
- * overrides one that sets it. Each source checks its own values first.
+ * overrides one that sets it. Each source checks its values with settingsLayer first.
  */
 export function resolveSettings(...layers: readonly (SettingsLayer | undefined)[]): RuleSettings {
     const pick = <K extends keyof SettingsLayer>(key: K, fallback: NonNullable<SettingsLayer[K]>): NonNullable<SettingsLayer[K]> => {

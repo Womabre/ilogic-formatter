@@ -5,8 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- `ilogic-format --indent-size` and `--max-blank-lines` took any whole number above their minimum, so `--indent-size 500` was accepted where a `.ilogicformat.json` refuses it. The flags now hold what the settings hold (1 to 16, and 0 to 100), and the message says so.
+- A setting in `settings.json` that cannot be used (text where true or false belongs, a hint name that does not exist) no longer reaches the formatter or the hints. It counts as not set, and a wrong `indentSize` follows the editor's Tab Size instead of becoming 4. Numbers outside their range are still brought into it.
+
 ### Changed
 
+- Internal: what each setting may hold is written down once (`settingsLayer` in `config.ts`) and checked there for the settings file, the editor's settings and the command-line flags. Each front end keeps its own answer to a wrong value: the file is refused, the flag is named, the editor goes on without it.
 - Repository only (not in the extension): the release workflow refuses a tag whose changelog is not ready, before anything is built: the newest version heading must be `package.json`'s version and dated the day of the release, with nothing left under Unreleased (`bun run check-release`). 1.12.1 was tagged with the date of the day before.
 - Repository only (not in the extension): `bun run diff-refs <ref>` compares what two commits do with the same 4000 generated rules and shows the smallest rules where they differ. The property tests now also run on rules with code after the closing quote of a multi-line string, the shape that hid a regression in the 1.12.1 refactor until review.
 

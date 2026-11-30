@@ -1,8 +1,8 @@
-// Document structure for folding and the outline, built on the formatter's
-// block pairing (analyzeBlocks), so folding follows the same blocks that
-// formatting indents and that block warnings check.
+// Document structure for folding and the outline, built on block analysis
+// (analyzeBlocks), so folding follows the same blocks that formatting indents
+// and that block warnings check.
 
-import { analyzeBlocks } from "./formatter";
+import { analyzeBlocks } from "./blocks";
 import { ScannedLine, scanLines } from "./tokenizer";
 
 export interface FoldRange {

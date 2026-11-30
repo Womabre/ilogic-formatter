@@ -3,7 +3,7 @@
 // for notifications, Option Strict On, and two compile errors that look fine:
 // If(ThisApplication, ThisServer) and short BCL names that Inventor also uses.
 
-import { analyzeBlocks } from "./formatter";
+import { analyzeBlocks } from "./blocks";
 import { ScannedLine, scanLines } from "./tokenizer";
 
 export const LINT_RULES = ["interpolation", "empty-catch", "msgbox", "option-strict", "thisserver-fallback", "ambiguous-name"] as const;

@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
 import { dirname } from "path";
 import { CONFIG_FILE, CONFIG_KEYS, ConfigError, configFor, isRuleFile, resolveSettings, RuleSettings, SettingsLayer, settingsLayer } from "./config";
-import { analyzeBlocks, BlockProblem, enterEdits, format, FormatOptions, formatRange } from "./formatter";
+import { analyzeBlocks, BlockProblem } from "./blocks";
+import { enterEdits, format, FormatOptions, formatRange } from "./formatter";
 import { foldingRanges, outline, OutlineSymbol, SymbolKind } from "./structure";
 import { hoverAt, memberInsertion, memberMarkdown, objectMarkdown, signatureAt, suggestionsFor } from "./completion";
 import { lint, LintRule } from "./lint";

@@ -7,7 +7,8 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { dirname, resolve } from "path";
 import { CONFIG_FILE, ConfigError, configFor, isRuleFile, readConfigFile, resolveSettings, RuleSettings, SettingsLayer, settingsLayer } from "./config";
-import { analyzeBlocks, format, FormatOptions } from "./formatter";
+import { analyzeBlocks } from "./blocks";
+import { format, FormatOptions } from "./formatter";
 import { lint, LINT_RULES, LintRule } from "./lint";
 
 const HELP = `ilogic-format [options] <file | directory>...

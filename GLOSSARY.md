@@ -24,8 +24,12 @@ The part of a block between two of its bounds: the opener, an `Else`/`Case`/`Cat
 _Avoid_: branch, arm, middle
 
 **Block analysis**:
-The blocks of a rule and the problems with them (a closer without an opener, a block never closed), always taken from the text as written.
+The blocks of a rule and the problems with them (a closer without an opener, a block never closed), always taken from the text as written. It pairs strictly: a closer closes back to its matching opener and every block it skips is a problem.
 _Avoid_: block check
+
+**Statement walk**:
+One pass over a rule that reads every statement once: where each line stands (its indent level, or left as written) and what each statement does to the blocks around it. Formatting draws lines from it; block analysis pairs its statements.
+_Avoid_: parse, AST, formatter pass
 
 **Settings file**:
 The `.ilogicformat.json` nearest at or above a rule's folder, holding the formatting and hint choices for the rules below it.

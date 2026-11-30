@@ -72,7 +72,7 @@ function pairBlocks(statements: readonly PlacedStatement[]): BlockAnalysis {
         checkStatement(checkers, statement, line);
         if (statement.does === "opener" || statement.does === "lambda" || statement.does === "select") {
             if (statement.opens === "#if") checkers.branchStarts.push(checkers.code.snapshot());
-            (statement.directive ? checkers.directives : checkers.code).open(statement.opens, line);
+            (statement.amongDirectives ? checkers.directives : checkers.code).open(statement.opens, line);
         }
     }
     const { code, directives } = checkers;

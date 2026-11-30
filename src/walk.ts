@@ -66,7 +66,8 @@ export type Statement = {
     readonly empty: boolean;
 } & (
     /** Opens a block of keyword `opens`: "sub", "if", "#if", "select", "lambda_sub", "lambda_function", ... */
-    | { readonly does: "opener" | "lambda" | "select"; readonly opens: string }
+    /** `amongDirectives`: the block is paired with the directives, not with the code blocks (see describe). */
+    | { readonly does: "opener" | "lambda" | "select"; readonly opens: string; readonly amongDirectives: boolean }
     /**
      * Closes the innermost block of one of `closes` (End Sub closes a Sub lambda
      * or a Sub; the last keyword names the block in messages), `count` times
@@ -521,13 +522,18 @@ function describe(does: LineClass, statement: string): Statement {
     const directive = s.startsWith("#");
     const base = { directive, empty: s === "" };
     const prefix = directive ? "#" : "";
+    // Where a block is opened is read without the trim: after an attribute and a
+    // space that is not a plain one ("<A>\u00A0#If x", which does not compile), the
+    // "#" is not at the start, the keyword read is "if", and the block is a code
+    // block that an End If closes.
+    const amongDirectives = stripAttributes(statement).startsWith("#");
     switch (does) {
         case "opener":
-            return { ...base, does, opens: blockKeyword(statement) };
+            return { ...base, does, opens: blockKeyword(statement), amongDirectives };
         case "lambda":
-            return { ...base, does, opens: "lambda_" + (lambdaKeyword(statement) ?? "sub") };
+            return { ...base, does, opens: "lambda_" + (lambdaKeyword(statement) ?? "sub"), amongDirectives };
         case "select":
-            return { ...base, does, opens: "select" };
+            return { ...base, does, opens: "select", amongDirectives };
         case "end-select":
             return { ...base, does, closes: ["select"], count: 1, name: statementName(statement) };
         case "closer": {

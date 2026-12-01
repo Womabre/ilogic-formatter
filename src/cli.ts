@@ -166,13 +166,9 @@ function decodeUtf8(bytes: Uint8Array): string {
     }
 }
 
-/** Formats a file's text, keeping its BOM and dominant line ending. */
+/** Formats a file's text (format keeps its BOM and line ending) and says whether that changed it. */
 function formatFileText(raw: string, options: FormatOptions): { text: string; changed: boolean } {
-    const bom = raw.startsWith("﻿") ? "﻿" : "";
-    const body = bom ? raw.slice(1) : raw;
-    const crlf = (body.match(/\r\n/g) ?? []).length > (body.match(/(?<!\r)\n/g) ?? []).length;
-    const formatted = format(body, options);
-    const text = bom + (crlf ? formatted.replace(/\n/g, "\r\n") : formatted);
+    const text = format(raw, options);
     return { text, changed: text !== raw };
 }
 
@@ -207,8 +203,7 @@ function isRule(path: string, args: Args): boolean {
 }
 
 /** Block warnings for every file; convention hints for rules only ($"..." is valid in regular VB.NET). `path` null is stdin. */
-function findings(raw: string, path: string | null, settings: RuleSettings): Finding[] {
-    const text = raw.replace(/^\uFEFF/, "");
+function findings(text: string, path: string | null, settings: RuleSettings): Finding[] {
     const blocks: Finding[] = analyzeBlocks(text).problems.map((p) => ({ line: p.line + 1, severity: "warning", rule: "blocks", message: p.message }));
     const hints: Finding[] = isRuleFile(path, settings)
         ? lint(text, settings.hints.disabled, settings.hints).map((p) => ({ line: p.line + 1, severity: p.severity, rule: p.rule, message: p.message }))

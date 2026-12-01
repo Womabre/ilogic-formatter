@@ -1,5 +1,6 @@
 import { FixEdit } from "./edits";
 import { scanLines } from "./tokenizer";
+import { lineEnding } from "./written";
 
 /**
  * Enable the options in place, preserving comments and existing declarations.
@@ -31,7 +32,7 @@ export function optionStrictEdits(text: string): FixEdit[] {
         }
     });
     if (missing.size > 0) {
-        const eol = text.includes("\r\n") ? "\r\n" : "\n";
+        const eol = lineEnding(text);
         const declarations = [...missing].map((option) => `Option ${option === "strict" ? "Strict" : "Explicit"} On`);
         let line = firstOption >= 0 ? firstOption : Math.max(0, firstCode);
         if (firstOption < 0) while (line > 0 && /^\s*'''/.test(lines[line - 1].raw)) line--;
@@ -56,7 +57,7 @@ export function logExceptionEdits(text: string, catchLine: number, indentUnit: s
     if (!m) return null;
     const [, indent, named] = m;
     const variable = named ?? "ex";
-    const eol = text.includes("\r\n") ? "\r\n" : "\n";
+    const eol = lineEnding(text);
     const logger = `${indent}${indentUnit}Logger.Error("Failed: " & ${variable}.Message)`;
     const edits: FixEdit[] = [];
     if (!named) edits.push({ line: catchLine, start: indent.length, end: indent.length + 5, text: "Catch ex As Exception" });

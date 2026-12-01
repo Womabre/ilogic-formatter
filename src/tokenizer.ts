@@ -1,3 +1,5 @@
+import { linesOf } from "./written";
+
 // Line tokenizer for VB.NET / iLogic.
 //
 // Splits a line into code, string and comment tokens so every formatter rule
@@ -182,14 +184,15 @@ const scanCache: { text: string; lines: readonly ScannedLine[] }[] = [];
 
 /**
  * Every line of a rule, scanned once with the multi-line string state carried
- * from line to line. The result is shared between callers: read it, never
- * change it.
+ * from line to line. Takes the text as written, in either line ending; a byte
+ * order mark is not part of line 0. The result is shared between callers: read
+ * it, never change it.
  */
 export function scanLines(text: string): readonly ScannedLine[] {
     const cached = scanCache.find((entry) => entry.text === text);
     if (cached) return cached.lines;
     let state: LineState = INITIAL_STATE;
-    const lines = text.split(/\r?\n/).map((raw): ScannedLine => {
+    const lines = linesOf(text).map((raw): ScannedLine => {
         const { tokens, startsInString, endState } = tokenizeLine(raw, state);
         state = endState;
         // The string continued from the line above is not code of this line

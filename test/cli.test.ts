@@ -42,6 +42,15 @@ describe("ilogic-format", () => {
         expect(run(["--check", path]).code).toBe(0); // and it is now stable
     });
 
+    test("stdin and --lint read a CRLF rule with a BOM as it is written", () => {
+        const rule = "\uFEFF" + "Option Strict On\nsub main()\nend sub\n".replace(/\n/g, "\r\n");
+        expect(run(["--stdin"], rule)).toEqual({ code: 0, out: "\uFEFF" + "Option Strict On\r\nSub main()\r\nEnd Sub\r\n", err: "" });
+        // The mark is not code in front of Option: no "Option Strict On is not set", no unmatched End Sub
+        expect(run(["--lint", file("bom-lint.iLogicVb", rule)])).toEqual({ code: 0, out: "", err: "" });
+        expect(JSON.parse(run(["--stdin", "--json", "--lint"], rule).out)).toEqual(
+            { formatted: "\uFEFF" + "Option Strict On\r\nSub main()\r\nEnd Sub\r\n", findings: [] });
+    });
+
     test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("write errors produce JSON, exit 2 and do not skip later files", () => {
         const bad = file("write-error/a.iLogicVb", messy);
         const good = file("write-error/b.iLogicVb", messy);

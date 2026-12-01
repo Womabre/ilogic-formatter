@@ -116,12 +116,13 @@ mock.module("vscode", () => vscode);
 const { activate } = await import("../src/extension");
 
 function document(text: string, languageId = "ilogicvb", path = "/rule.iLogicVb") {
-    const lines = text.split("\n");
+    const lines = text.split(/\r?\n/);
+    const eol = text.includes("\r\n") ? "\r\n" : "\n";
     return {
         // A real path makes the extension look for a settings file next to it; "untitled" is an unsaved rule
         uri: { scheme: path === "/rule.iLogicVb" ? "untitled" : "file", fsPath: path, toString: () => (path === "/rule.iLogicVb" ? "file:///rule" : "file://" + path) },
         fileName: path, languageId, lineCount: lines.length,
-        getText: (range?: Range) => (range ? lines.slice(range.start.line, range.end.line + 1).join("\n") : text),
+        getText: (range?: Range) => (range ? lines.slice(range.start.line, range.end.line + 1).join(eol) : text),
         lineAt: (line: number) => {
             const lineText = lines[line];
             return { text: lineText, lineNumber: line, firstNonWhitespaceCharacterIndex: lineText.search(/\S|$/), range: new Range(line, 0, line, lineText.length) };
@@ -195,6 +196,26 @@ describe("extension", () => {
         const edits = onType.provideOnTypeFormattingEdits(document(text), new Position(2, 0), "\n", { tabSize: 4, insertSpaces: true });
         expect(apply(text, edits.map((e: { range: Range; newText: string }) => ({ range: e.range, text: e.newText })))).toBe("Sub Main()\n    If a Then\n        ");
         expect(onType.provideOnTypeFormattingEdits(document(text), new Position(2, 0), "x", {})).toEqual([]);
+    });
+
+    test("a CRLF document is formatted in CRLF, and left alone when it is already formatted", () => {
+        const crlf = (text: string) => text.replace(/\n/g, "\r\n");
+        const editor = { tabSize: 4, insertSpaces: true };
+        const formatted = document(crlf("Sub Main()\n    If a Then\n        x = 1\n    End If\nEnd Sub\n"));
+        const messy = document(crlf("Sub Main()\nif a then\nx = 1\nend if\nEnd Sub\n"));
+        start([formatted, messy]);
+        const whole = state.providers.format[0].provider;
+        const range = state.providers.range[0].provider;
+        const onType = state.providers.onType[0].provider;
+        expect(whole.provideDocumentFormattingEdits(formatted, editor)).toEqual([]);
+        expect(range.provideDocumentRangeFormattingEdits(formatted, new Range(1, 0, 3, 10), editor)).toEqual([]);
+        expect(onType.provideOnTypeFormattingEdits(formatted, new Position(4, 0), "\n", editor)).toEqual([]);
+        const [edit] = whole.provideDocumentFormattingEdits(messy, editor);
+        expect([edit.range.start.line, edit.range.end.line, edit.newText]).toEqual([1, 4, "    If a Then\r\n        x = 1\r\n    End If\r\n"]);
+        expect(range.provideDocumentRangeFormattingEdits(messy, new Range(1, 0, 3, 6), editor)[0].newText).toBe("    If a Then\r\n        x = 1\r\n    End If");
+        // Enter after "if a then": the same columns as in an LF document, and no "\r" in the edits
+        expect(onType.provideOnTypeFormattingEdits(messy, new Position(2, 0), "\n", editor).map((e: any) => [e.range.start.line, e.range.start.character, e.range.end.character, e.newText]))
+            .toEqual([[1, 0, 9, "    If a Then"], [2, 0, 0, "        "]]);
     });
 
     test("the empty-Catch quick fix logs the exception, indented with the file's settings", () => {

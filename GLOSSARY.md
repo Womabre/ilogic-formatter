@@ -9,7 +9,7 @@ One iLogic rule file: an `.iLogicVb` file, or a `.vb` file taken for one.
 _Avoid_: script, document, file (when the iLogic meaning matters)
 
 **Text as written**:
-The rule's text exactly as it is on disk or in the editor, before any formatting or lookalike normalization; what the VB compiler sees.
+The rule's text exactly as it is on disk or in the editor, before any formatting or lookalike normalization; what the VB compiler sees. It carries its own line ending (the one most of its lines end in) and may start with a byte order mark; formatting answers in both. The mark is not part of line 0, so columns there count from after it.
 _Avoid_: raw text, original
 
 **Scanned line**:

@@ -97,7 +97,7 @@ export function activate(context: vscode.ExtensionContext) {
      * cursor and folded regions there stay put.
      */
     function formatDocumentEdits(document: vscode.TextDocument, editor?: EditorIndent): vscode.TextEdit[] {
-        const text = document.getText().replace(/\r\n/g, "\n");
+        const text = document.getText();
         const edit = minimalLineEdit(text, format(text, getOptions(document, editor)));
         if (!edit) return [];
         const range = new vscode.Range(edit.startLine, edit.startCharacter, edit.endLine, edit.endCharacter);
@@ -120,7 +120,7 @@ export function activate(context: vscode.ExtensionContext) {
             if (range.end.character === 0 && endLine > startLine) endLine--;
             const formatted = formatRange(document.getText(), startLine, endLine, getOptions(document, options));
             const lineRange = new vscode.Range(startLine, 0, endLine, document.lineAt(endLine).text.length);
-            if (formatted === document.getText(lineRange).replace(/\r\n/g, "\n")) return [];
+            if (formatted === document.getText(lineRange)) return [];
             return [vscode.TextEdit.replace(lineRange, formatted)];
         },
     };
@@ -131,8 +131,7 @@ export function activate(context: vscode.ExtensionContext) {
     const onTypeProvider: vscode.OnTypeFormattingEditProvider = {
         provideOnTypeFormattingEdits(document, position, ch, options) {
             if (ch !== "\n") return [];
-            const text = document.getText().replace(/\r\n/g, "\n");
-            return enterEdits(text, position.line, getOptions(document, options))
+            return enterEdits(document.getText(), position.line, getOptions(document, options))
                 .map((e) => vscode.TextEdit.replace(new vscode.Range(e.line, e.start, e.line, e.end), e.text));
         },
     };

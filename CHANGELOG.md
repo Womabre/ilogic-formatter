@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.12.2] - 2026-12-01
+
 ### Fixed
 
 - `ilogic-format --indent-size` and `--max-blank-lines` took any whole number above their minimum, so `--indent-size 500` was accepted where a `.ilogicformat.json` refuses it. The flags now hold what the settings hold (1 to 16, and 0 to 100), and the message says so.
